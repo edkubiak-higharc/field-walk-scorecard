@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Field Walk Scorecard — Higharc</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #222222; margin: 0; padding: 0; }
+  input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(0.4); }
+  textarea { box-sizing: border-box; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<script type="text/babel">
+const { useState, useCallback, useRef } = React;
+
+const G = "#4DD689";
+const DIRT = "#362F2F";
+const DIRT_STRONG = "#222222";
+const DIRT_LIGHT = "#736968";
+const GRAY = "#989697";
+const GRAY_LIGHT = "#F2F1F1";
+const MONO = "'IBM Plex Mono', 'Courier New', monospace";
+const SANS = "'Inter', 'Helvetica Neue', Arial, sans-serif";
+
+const STAR_COLORS = ["", "#C0392B", "#E67E22", "#F1C40F", "#52BE80", "#4DD689"];
+
+const SECTIONS = [
+  { id: "entry",        label: "Community Entry",          items: ["Cleanliness","Landscaping Condition","Signage"] },
+  { id: "model",        label: "Model Park",               items: ["Cleanliness","Landscaping Condition","Signage","Sales Center Quality","Customer Experience","Sales Staff","Model Home Quality"] },
+  { id: "completed",    label: "Completed Homes",          items: ["Overall Vibe","Spec Home Signage"] },
+  { id: "construction", label: "Under Construction Homes", items: ["Site Organization","Signage","Site Cleanliness","Construction Quality","Construction Staff","Vendor / Trade Staff","Activity Coordination"] },
+  { id: "vacant",       label: "Vacant Lots",              items: ["Cleanliness","Signage"] },
+];
+
+const APPS_SCRIPT = `function doGet(e) {
+  try {
+    var ss = SpreadsheetApp.openById("YOUR_SPREADSHEET_ID");
+    var sheet = ss.getActiveSheet();
+    var headers = e.parameter.h.split("~~");
+    var row = e.parameter.r.split("~~").map(function(v) {
+      if (v === "" || v === "N/A") return v;
+      var n = Number(v);
+      return isNaN(n) ? v : n;
+    });
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow(headers);
+      var hdr = sheet.getRange(1, 1, 1, headers.length);
+      hdr.setFontWeight("bold");
+      hdr.setBackground("#222222");
+      hdr.setFontColor("#4DD689");
+      sheet.setFrozenRows(1);
+    }
+    sheet.appendRow(row);
+    var result = JSON.stringify({ status: "ok", walks: sheet.getLastRow() - 1 });
+    return ContentService.createTextOutput(result).setMimeType(ContentService.MimeType.JSON);
+  } catch(err) {
+    var out = JSON.stringify({ status: "error", message: err.message });
+    return ContentService.createTextOutput(out).setMimeType(ContentService.MimeType.JSON);
+  }
+}`;
+
+function initState() {
+  const s = {};
+  SECTIONS.forEach(sec => {
+    s[sec.id] = {};
+    sec.items.forEach(item => { s[sec.id][item] = { rating: 0, na: false, note: "" }; });
+  });
+  return s;
+}
+
+function sectionAvg(scores, secId) {
+  const vals = Object.values(scores[secId]).filter(v => !v.na && v.rating > 0);
+  if (!vals.length) return null;
+  return vals.reduce((s, v) => s + v.rating, 0) / vals.length;
+}
+
+function overallAvg(scores) {
+  let sum = 0, count = 0;
+  SECTIONS.forEach(sec => { const a = sectionAvg(scores, sec.id); if (a !== null) { sum += a; count++; } });
+  return count ? sum / count : null;
+}
+
+function scoreLabel(v) {
+  if (v === null) return "";
+  if (v < 2) return "POOR"; if (v < 3) return "FAIR"; if (v < 4) return "GOOD"; return "GREAT";
+}
+
+function badgeColor(label) {
+  return { POOR: { bg: "#3D1A1A", color: "#E07070" }, FAIR: { bg: "#3D2E10", color: "#D4934A" }, GOOD: { bg: "#1A2E1A", color: "#5DBF5D" }, GREAT: { bg: "#0F2A1A", color: G } }[label] || {};
+}
+
+// ── Logo ──
+function Logo() {
+  return (
+    <svg width="120" height="25" viewBox="0 0 483 101" fill="none">
+      <path d="M192.185 79.1596V21.0621H203.746V43.4196H229.577V21.0621H241.011V79.1596H229.577V53.4981H203.746V79.1596H192.185Z" fill="white"/>
+      <path d="M252.693 21.3165C253.837 20.0882 255.404 19.4944 257.394 19.4944C259.385 19.4944 260.91 20.0882 262.052 21.3165C263.196 22.5448 263.789 23.9838 263.789 25.7201C263.789 27.4565 263.196 28.9384 262.052 30.1667C260.91 31.395 259.385 31.9873 257.394 31.9873C255.404 31.9873 253.837 31.395 252.693 30.1667C251.551 28.9384 250.957 27.4565 250.957 25.7201C250.957 23.9838 251.551 22.5448 252.693 21.3165ZM251.763 79.1596V36.1365H263.111V79.1596H251.763Z" fill="white"/>
+      <path d="M291.628 34.9511C294.296 34.9511 296.794 35.417 299.123 36.3488C301.494 37.2368 303.231 38.3379 304.373 39.6084V36.1357H314.451V75.094C314.451 80.3029 313.393 85.2988 310.725 88.1792C306.533 92.71 300.689 94.6999 291.204 94.6999C285.148 94.6999 278.416 93.3865 275.24 91.7353V81.6576H276.214C279.559 83.5212 285.021 84.9601 290.781 84.9601C294.846 84.9601 298.614 84.4521 300.943 82.4614C302.933 80.7251 303.103 79.0317 303.103 76.11V74.2036C300.35 76.5322 296.073 77.6762 291.457 77.6762C279.854 77.6762 269.776 70.0973 269.776 56.5033C269.776 43.1637 280.574 34.9496 291.627 34.9496L291.628 34.9511ZM284.683 64.932C287.012 66.9641 290.019 67.9809 293.66 67.9809C297.852 67.9809 301.114 66.286 303.104 64.424V48.2049C301.325 46.808 298.107 45.1568 293.66 44.733C286.631 44.733 281.169 49.6876 281.169 56.4214C281.169 60.0626 282.354 62.9 284.683 64.932Z" fill="white"/>
+      <path d="M323.983 79.1596V21.0621H335.332V38.9317C338.001 36.856 341.853 34.9511 346.258 34.9511C356.082 34.9511 363.153 40.0328 363.153 52.1855V79.1596H351.804V53.1594C351.804 47.2739 348.544 44.818 343.294 44.818C338.593 45.9621 335.332 48.4592 335.332 48.4592V79.1604H323.983V79.1596Z" fill="white"/>
+      <path d="M388.303 51.7618C390.972 51.7618 394.104 52.3556 395.841 53.0751V51.4231C395.841 49.4324 393.85 46.4686 386.991 44.4794C382.036 44.8594 375.346 48.0363 375.346 48.0363H374.498V38.1272C376.531 36.7725 382.798 34.9519 388.81 34.9519C399.864 34.9519 407.189 40.4566 407.189 50.45V79.1604H396.432V75.8579C393.892 77.9758 389.699 79.9229 384.449 80.388C376.868 80.388 369.543 75.73 369.543 66.3289C369.543 57.3515 377.885 51.7618 388.301 51.7618H388.303ZM382.587 70.1402C383.9 71.0727 385.466 71.5378 387.245 71.5378C391.774 70.4367 395.841 68.0652 395.841 68.0652V60.697C389.744 59.7231 380.639 62.1789 380.639 65.9059C380.639 67.7679 381.273 69.1655 382.587 70.1402Z" fill="white"/>
+      <path d="M416.444 79.1596V36.1364H426.48V40.4144C428.894 37.9999 434.991 34.951 437.787 34.951C440.454 34.951 443.08 35.5434 443.08 35.5434V46.7221C441.936 46.3834 437.701 46.0455 437.701 46.0455C433.468 46.4685 427.793 50.0254 427.793 50.0254V79.1596H416.444Z" fill="white"/>
+      <path d="M469.109 34.9511C473.387 35.2055 478.215 36.1365 482.491 38.1264V48.5443H481.601C476.985 46.0869 469.914 44.9016 469.914 44.9016C462.969 44.9016 457.083 49.6868 457.083 57.5622C457.083 66.0737 463.223 70.3087 470.084 70.3087C475.291 70.3087 482.109 66.4123 482.999 66.4123V77.0004C478.594 79.6677 473.344 80.3872 468.94 80.3872C455.558 80.3872 445.693 71.2405 445.693 57.5622C445.693 44.8173 455.728 34.9503 469.109 34.9503Z" fill="white"/>
+      <path d="M0 0V100.271H150.405V0H0ZM16.7108 91.9147C16.7108 59.6106 42.8983 33.4231 75.2031 33.4231C107.508 33.4231 133.693 59.6106 133.693 91.9147H16.7108Z" fill="white"/>
+    </svg>
+  );
+}
+
+// ── Star Rating ──
+function StarRow({ rating, na, onRate, onNA }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6 }}>
+      <div style={{ display: "flex", gap: 2 }}>
+        {[1,2,3,4,5].map(i => (
+          <button key={i} onClick={() => onRate(i)}
+            style={{ width: 40, height: 40, background: "transparent", border: "none", cursor: "pointer",
+              fontSize: 24, color: (!na && i <= rating) ? STAR_COLORS[i] : GRAY, opacity: na ? 0.15 : (!na && i <= rating ? 1 : 0.2),
+              transition: "transform 0.1s", padding: 0, fontFamily: "sans-serif" }}>★</button>
+        ))}
+      </div>
+      <button onClick={onNA}
+        style={{ fontFamily: MONO, fontSize: 10, letterSpacing: "0.06em", padding: "7px 10px",
+          border: `1px solid ${na ? GRAY : "#4A3F3F"}`, background: na ? "#4A3F3F" : "transparent",
+          color: na ? GRAY_LIGHT : DIRT_LIGHT, cursor: "pointer", textTransform: "uppercase" }}>N/A</button>
+    </div>
+  );
+}
+
+// ── Section ──
+function Section({ sec, scores, onRate, onNA, onNote }) {
+  const [open, setOpen] = useState(true);
+  const avg = sectionAvg(scores, sec.id);
+  const hasScores = avg !== null;
+
+  return (
+    <div style={{ background: DIRT, marginBottom: 2, borderLeft: `3px solid ${hasScores ? G : "transparent"}`, transition: "border-color 0.2s" }}>
+      <div onClick={() => setOpen(o => !o)}
+        style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
+          padding: "14px 16px", cursor: "pointer", borderBottom: `1px solid #2E2828` }}>
+        <span style={{ fontFamily: SANS, fontSize: 13, fontWeight: 600, color: "white", textTransform: "uppercase", letterSpacing: "0.01em" }}>{sec.label}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {avg !== null && <span style={{ fontFamily: MONO, fontSize: 13, color: G, fontWeight: 600 }}>{avg.toFixed(1)}</span>}
+          <span style={{ color: DIRT_LIGHT, fontSize: 10, transform: open ? "rotate(180deg)" : "none", transition: "transform 0.2s", display: "inline-block" }}>▼</span>
+        </div>
+      </div>
+      {open && sec.items.map(item => {
+        const s = scores[sec.id][item];
+        const rated = s.rating > 0 || s.na;
+        return (
+          <div key={item} style={{ padding: "12px 16px 12px 19px", borderBottom: `1px solid #2E2828`, borderLeft: `2px solid ${rated ? "#4A3F3F" : "transparent"}` }}>
+            <div style={{ fontSize: 14, color: GRAY_LIGHT, marginBottom: 8, lineHeight: 1.3 }}>{item}</div>
+            <StarRow rating={s.rating} na={s.na}
+              onRate={v => onRate(sec.id, item, v)}
+              onNA={() => onNA(sec.id, item)} />
+            <textarea value={s.note} onChange={e => onNote(sec.id, item, e.target.value)}
+              placeholder="Add A Note..."
+              style={{ width: "100%", background: DIRT_STRONG, border: `1px solid #2E2828`, color: GRAY_LIGHT,
+                padding: "7px 10px", fontSize: 13, resize: "none", height: 34, fontFamily: SANS,
+                outline: "none", borderRadius: 0 }}
+              onFocus={e => { e.target.style.borderColor = G; e.target.style.height = "58px"; }}
+              onBlur={e => { e.target.style.borderColor = "#2E2828"; if (!e.target.value) e.target.style.height = "34px"; }}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Modal ──
+function Modal({ onClose, onSaveAndExport, scriptCode }) {
+  const [url, setUrl] = useState(() => {
+    try { return localStorage.getItem("haScriptUrl") || ""; } catch { return ""; }
+  });
+  const [copied, setCopied] = useState(false);
+
+  function copyScript() {
+    navigator.clipboard.writeText(scriptCode).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2500); });
+  }
+
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", zIndex: 200,
+      display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 16, overflowY: "auto" }}
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div style={{ background: DIRT, maxWidth: 500, width: "100%", borderTop: `3px solid ${G}`, margin: "auto" }}>
+        <div style={{ padding: "22px 20px 20px" }}>
+          <div style={{ fontFamily: MONO, fontSize: 9, letterSpacing: "0.12em", textTransform: "uppercase", color: G, marginBottom: 8 }}>Setup</div>
+          <div style={{ fontSize: 17, fontWeight: 700, color: "white", marginBottom: 8 }}>Connect To Google Sheets</div>
+          <div style={{ fontSize: 13, color: GRAY, lineHeight: 1.6, marginBottom: 14 }}>Each export appends a new row, building a log of every field walk automatically.</div>
+
+          <ol style={{ fontSize: 12, color: GRAY_LIGHT, lineHeight: 2.1, paddingLeft: 18, marginBottom: 16 }}>
+            <li>Go to <strong style={{color:"white"}}>script.google.com</strong> → New Project</li>
+            <li>Delete all default code, paste the script below</li>
+            <li>Replace <strong style={{color:"white"}}>YOUR_SPREADSHEET_ID</strong> with your Sheet ID<br/>
+              <span style={{fontFamily:MONO,fontSize:10,color:DIRT_LIGHT}}>(the string between /d/ and /edit in your Sheet's URL)</span></li>
+            <li>Click <strong style={{color:"white"}}>Deploy → New Deployment</strong></li>
+            <li>Type: <strong style={{color:"white"}}>Web App</strong> · Execute As: <strong style={{color:"white"}}>Me</strong> · Access: <strong style={{color:"white"}}>Anyone</strong></li>
+            <li>Authorize, copy the <strong style={{color:"white"}}>Web App URL</strong> (ends in /exec), paste below</li>
+          </ol>
+
+          <div style={{ background: DIRT_STRONG, border: `1px solid #4A3F3F`, padding: 12, marginBottom: 16, position: "relative" }}>
+            <div style={{ fontFamily: MONO, fontSize: 9, letterSpacing: "0.1em", textTransform: "uppercase", color: DIRT_LIGHT, marginBottom: 8 }}>Apps Script — Paste Into Editor</div>
+            <pre style={{ fontFamily: MONO, fontSize: 10, color: GRAY_LIGHT, whiteSpace: "pre-wrap", lineHeight: 1.65, maxHeight: 160, overflowY: "auto", margin: 0 }}>{scriptCode}</pre>
+            <button onClick={copyScript}
+              style={{ position: "absolute", top: 10, right: 10, background: "#4A3F3F", border: "none",
+                color: GRAY_LIGHT, fontFamily: MONO, fontSize: 9, letterSpacing: "0.06em",
+                textTransform: "uppercase", padding: "4px 8px", cursor: "pointer" }}>
+              {copied ? "Copied!" : "Copy"}
+            </button>
+          </div>
+
+          <div style={{ fontFamily: MONO, fontSize: 9, color: DIRT_LIGHT, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 5 }}>Web App URL</div>
+          <div style={{ fontFamily: MONO, fontSize: 10, color: DIRT_LIGHT, marginBottom: 10 }}>Ends in /exec · e.g. https://script.google.com/macros/s/ABC.../exec</div>
+          <input type="url" value={url} onChange={e => setUrl(e.target.value)}
+            placeholder="https://script.google.com/macros/s/..."
+            style={{ width: "100%", border: `1px solid #4A3F3F`, background: DIRT_STRONG, color: "white",
+              padding: 10, fontSize: 12, fontFamily: MONO, marginBottom: 14, outline: "none", borderRadius: 0 }}
+            onFocus={e => e.target.style.borderColor = G}
+            onBlur={e => e.target.style.borderColor = "#4A3F3F"}
+          />
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
+            <button onClick={onClose}
+              style={{ padding: 13, background: "#2E2828", border: "none", color: GRAY_LIGHT,
+                fontFamily: MONO, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em",
+                textTransform: "uppercase", cursor: "pointer" }}>Cancel</button>
+            <button onClick={() => { if (url.trim()) { try { localStorage.setItem("haScriptUrl", url.trim()); } catch {} onSaveAndExport(url.trim()); onClose(); } }}
+              style={{ padding: 13, background: G, border: "none", color: DIRT_STRONG,
+                fontFamily: MONO, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em",
+                textTransform: "uppercase", cursor: "pointer" }}>Save &amp; Export</button>
+          </div>
+
+          <button onClick={() => { try { localStorage.removeItem("haScriptUrl"); localStorage.removeItem("haWalkCount"); } catch {} setUrl(""); }}
+            style={{ width: "100%", padding: 11, background: "transparent", border: `1px solid #3D1A1A`,
+              color: "#E07070", fontFamily: MONO, fontSize: 10, fontWeight: 600,
+              letterSpacing: "0.08em", textTransform: "uppercase", cursor: "pointer" }}>
+            Remove Saved URL &amp; Reset Connection
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Main App ──
+function App() {
+  const today = new Date().toISOString().split("T")[0];
+  const [community, setCommunity] = useState("");
+  const [date, setDate] = useState(today);
+  const [inspector, setInspector] = useState("");
+  const [weather, setWeather] = useState("");
+  const [scores, setScores] = useState(initState);
+  const [showModal, setShowModal] = useState(false);
+  const [exportStatus, setExportStatus] = useState(null); // { msg, ok }
+  const [exporting, setExporting] = useState(false);
+  const statusTimer = useRef(null);
+
+  function setStatus(msg, ok) {
+    setExportStatus({ msg, ok });
+    clearTimeout(statusTimer.current);
+    statusTimer.current = setTimeout(() => setExportStatus(null), 7000);
+  }
+
+  const handleRate = useCallback((secId, item, val) => {
+    setScores(prev => {
+      const cur = prev[secId][item].rating;
+      return { ...prev, [secId]: { ...prev[secId], [item]: { ...prev[secId][item], rating: cur === val ? 0 : val, na: false } } };
+    });
+  }, []);
+
+  const handleNA = useCallback((secId, item) => {
+    setScores(prev => {
+      const na = !prev[secId][item].na;
+      return { ...prev, [secId]: { ...prev[secId], [item]: { ...prev[secId][item], na, rating: na ? 0 : prev[secId][item].rating } } };
+    });
+  }, []);
+
+  const handleNote = useCallback((secId, item, note) => {
+    setScores(prev => ({ ...prev, [secId]: { ...prev[secId], [item]: { ...prev[secId][item], note } } }));
+  }, []);
+
+  function buildPayload() {
+    const oa = overallAvg(scores);
+    const ts = new Date().toLocaleString();
+    const headers = ["Timestamp","Date","Community","Inspector","Weather"];
+    SECTIONS.forEach(sec => sec.items.forEach(item => headers.push(`${sec.label} — ${item}`)));
+    SECTIONS.forEach(sec => sec.items.forEach(item => headers.push(`${sec.label} — ${item} (Note)`)));
+    SECTIONS.forEach(sec => headers.push(`${sec.label} Avg`));
+    headers.push("Overall Score", "Overall Grade");
+
+    const row = [ts, date, community, inspector, weather];
+    SECTIONS.forEach(sec => sec.items.forEach(item => {
+      const s = scores[sec.id][item];
+      row.push(s.na ? "N/A" : (s.rating ? String(s.rating) : ""));
+    }));
+    SECTIONS.forEach(sec => sec.items.forEach(item => row.push(scores[sec.id][item].note || "")));
+    SECTIONS.forEach(sec => { const a = sectionAvg(scores, sec.id); row.push(a !== null ? a.toFixed(2) : ""); });
+    row.push(oa !== null ? oa.toFixed(2) : "");
+    row.push(oa !== null ? scoreLabel(oa) : "");
+    return { headers, row };
+  }
+
+  async function doExport(url) {
+    setExporting(true);
+    const { headers, row } = buildPayload();
+    const params = new URLSearchParams({ h: headers.join("~~"), r: row.join("~~") });
+    try {
+      const res = await fetch(`${url}?${params.toString()}`);
+      const data = await res.json();
+      if (data.status === "ok") {
+        try { localStorage.setItem("haWalkCount", String(data.walks)); } catch {}
+        setStatus(`✓ Walk #${data.walks} Added To Your Google Sheet!`, true);
+      } else {
+        setStatus(`⚠ Script Error: ${data.message || "Check Apps Script execution log"}`, false);
+      }
+    } catch (err) {
+      setStatus(`✗ Request Failed: ${err.message} — Check Your Web App URL In ⚙ Settings`, false);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function handleExportClick() {
+    let url;
+    try { url = localStorage.getItem("haScriptUrl"); } catch {}
+    if (!url) { setShowModal(true); return; }
+    doExport(url);
+  }
+
+  const oa = overallAvg(scores);
+  const oaLabel = scoreLabel(oa);
+  const { bg: oaBg, color: oaColor } = badgeColor(oaLabel);
+
+  const inputStyle = { width: "100%", border: `1px solid #4A3F3F`, borderRadius: 0, padding: "9px 10px",
+    fontSize: 14, background: DIRT_STRONG, color: "white", fontFamily: SANS, outline: "none" };
+  const labelStyle = { display: "block", fontFamily: MONO, fontSize: 9, color: GRAY,
+    marginBottom: 5, textTransform: "uppercase", letterSpacing: "0.1em" };
+  const btnBase = { fontFamily: MONO, fontSize: 11, fontWeight: 600, letterSpacing: "0.08em",
+    textTransform: "uppercase", cursor: "pointer", border: "none", padding: "14px 10px", borderRadius: 0 };
+
+  return (
+    <div style={{ fontFamily: SANS, background: DIRT_STRONG, minHeight: "100vh", color: "white" }}>
+      <div style={{ maxWidth: 720, margin: "0 auto", paddingBottom: 48 }}>
+
+        {/* Header */}
+        <div style={{ background: DIRT, padding: "20px 16px 0", borderBottom: `1px solid #4A3F3F` }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
+            <Logo />
+            <button onClick={() => setShowModal(true)}
+              style={{ background: "transparent", border: `1px solid #4A3F3F`, color: DIRT_LIGHT,
+                fontFamily: MONO, fontSize: 9, letterSpacing: "0.08em", textTransform: "uppercase",
+                padding: "6px 10px", cursor: "pointer" }}>⚙ Sheets Settings</button>
+          </div>
+          <div style={{ marginBottom: 6 }}>
+            <span style={{ fontSize: 26, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1 }}>Field Walk </span>
+            <span style={{ fontSize: 26, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1,
+              background: G, color: "white", padding: "0 0.12em" }}>Scorecard</span>
+          </div>
+          <div style={{ fontFamily: MONO, fontSize: 11, color: DIRT_LIGHT, letterSpacing: "0.04em",
+            marginBottom: 16, textTransform: "uppercase", marginTop: 6 }}>Rate Each Item 1–5 · Tap N/A To Skip</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, paddingBottom: 16 }}>
+            {[["Community","text",community,setCommunity,"Community Name"],
+              ["Date","date",date,setDate,null],
+              ["Inspector","text",inspector,setInspector,"Your Name"],
+              ["Weather","text",weather,setWeather,"Conditions"]].map(([lbl,type,val,set,ph]) => (
+              <div key={lbl}>
+                <label style={labelStyle}>{lbl}</label>
+                <input type={type} value={val} onChange={e => set(e.target.value)}
+                  placeholder={ph || undefined} style={inputStyle}
+                  onFocus={e => e.target.style.borderColor = G}
+                  onBlur={e => e.target.style.borderColor = "#4A3F3F"} />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Legend */}
+        <div style={{ display: "flex", gap: 12, justifyContent: "center", padding: "12px 16px",
+          background: DIRT_STRONG, borderBottom: `1px solid #2E2828`, flexWrap: "wrap" }}>
+          {[["#C0392B","1 Poor"],["#E67E22","2 Fair"],["#F1C40F","3 Avg"],["#52BE80","4 Good"],[G,"5 Great"]].map(([c,lbl]) => (
+            <div key={lbl} style={{ display: "flex", alignItems: "center", gap: 4,
+              fontFamily: MONO, fontSize: 10, color: GRAY, letterSpacing: "0.05em", textTransform: "uppercase" }}>
+              <span style={{ color: c, fontSize: 14 }}>★</span> {lbl}
+            </div>
+          ))}
+        </div>
+
+        {/* Sections */}
+        {SECTIONS.map(sec => (
+          <Section key={sec.id} sec={sec} scores={scores}
+            onRate={handleRate} onNA={handleNA} onNote={handleNote} />
+        ))}
+
+        {/* Summary */}
+        <div style={{ background: DIRT, padding: 16, marginTop: 2 }}>
+          <div style={{ fontFamily: MONO, fontSize: 9, letterSpacing: "0.12em", textTransform: "uppercase",
+            color: DIRT_LIGHT, marginBottom: 12 }}>Score Summary</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
+            {SECTIONS.map(sec => {
+              const a = sectionAvg(scores, sec.id);
+              const lbl = scoreLabel(a);
+              const { bg, color } = badgeColor(lbl);
+              return (
+                <div key={sec.id} style={{ background: DIRT_STRONG, padding: "10px 12px", borderLeft: `2px solid #2E2828` }}>
+                  <div style={{ fontFamily: MONO, fontSize: 9, color: DIRT_LIGHT, marginBottom: 4,
+                    textTransform: "uppercase", letterSpacing: "0.06em" }}>{sec.label}</div>
+                  <div style={{ fontFamily: MONO, fontSize: 20, fontWeight: 600, color: "white",
+                    display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    {a !== null ? a.toFixed(1) : "—"}
+                    {a !== null && <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 600,
+                      padding: "3px 7px", textTransform: "uppercase", letterSpacing: "0.08em",
+                      background: bg, color }}>{lbl}</span>}
+                  </div>
+                </div>
+              );
+            })}
+            <div style={{ gridColumn: "1 / -1", background: "#1A1515", borderLeft: `3px solid ${G}`, padding: "14px 16px" }}>
+              <div style={{ fontFamily: MONO, fontSize: 9, color: DIRT_LIGHT, marginBottom: 4,
+                textTransform: "uppercase", letterSpacing: "0.06em" }}>Overall Score</div>
+              <div style={{ fontFamily: MONO, fontSize: 32, fontWeight: 600, color: G,
+                display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                {oa !== null ? `${oa.toFixed(1)} / 5` : "—"}
+                {oa !== null && <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 600,
+                  padding: "3px 7px", textTransform: "uppercase", letterSpacing: "0.08em",
+                  background: oaBg, color: oaColor }}>{oaLabel}</span>}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Export status */}
+        {exportStatus && (
+          <div style={{ margin: "0 16px 0", padding: "10px 14px", fontFamily: MONO, fontSize: 11,
+            letterSpacing: "0.04em", borderLeft: `3px solid ${exportStatus.ok ? G : "#E07070"}`,
+            background: exportStatus.ok ? "#0F2A1A" : "#2A1010",
+            color: exportStatus.ok ? G : "#E07070", lineHeight: 1.5 }}>
+            {exportStatus.msg}
+          </div>
+        )}
+
+        {/* Buttons */}
+        <div style={{ padding: "12px 16px", background: DIRT_STRONG, display: "grid",
+          gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 2 }}>
+          <button style={{ ...btnBase, background: G, color: DIRT_STRONG }}>Print / Save PDF</button>
+          <button style={{ ...btnBase, background: "#2E2828", color: GRAY_LIGHT }}>Copy As Text</button>
+          <button onClick={handleExportClick} disabled={exporting}
+            style={{ ...btnBase, gridColumn: "1 / -1", display: "flex", alignItems: "center",
+              justifyContent: "center", gap: 8, fontSize: 12,
+              background: exporting ? "#122E1E" : "#1A4731",
+              color: exporting ? GRAY : G,
+              border: `1px solid ${exporting ? GRAY : "#2A6045"}`,
+              opacity: exporting ? 0.7 : 1, cursor: exporting ? "not-allowed" : "pointer" }}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/>
+              <line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/>
+            </svg>
+            {exporting ? "Exporting..." : "Export To Google Sheets"}
+          </button>
+          <button onClick={() => { if (window.confirm("Reset All Scores And Notes?")) { setScores(initState()); setCommunity(""); setInspector(""); setWeather(""); setDate(today); } }}
+            style={{ ...btnBase, gridColumn: "1 / -1", background: "transparent",
+              color: "#E07070", border: `1px solid #3D1A1A` }}>Reset All Scores</button>
+        </div>
+
+      </div>
+
+      {showModal && <Modal onClose={() => setShowModal(false)} onSaveAndExport={doExport} scriptCode={APPS_SCRIPT} />}
+    </div>
+  );
+}
+
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+</script>
+</body>
+</html>
